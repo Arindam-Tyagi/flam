@@ -69,3 +69,20 @@ ROMAN_HINDI_WORDS = [
 
 # Languages kept for training. Everything else is dropped at the language stage.
 KEEP_LANGS = ["hi", "hi-Latn"]
+
+# ---------------------------------------------------------------- quality filters
+# Each rule has its own reason code in the ledger. Checked in this order; first hit wins.
+MIN_WORDS = 3                 # too_short: fewer words than this (a 4-word proverb survives)
+MOJIBAKE_MIN_HITS = 2         # garbled_encoding: at least this many mojibake markers ...
+MOJIBAKE_MIN_PER_WORD = 0.3   # ... and at least this many per word (a tweet with one garbled
+                              #     emoji or a "Â â€¦" tail is kept; fully garbled text is not)
+MOJIBAKE_MARKERS = ["à¤", "à¥", "Ã", "Â", "â€", "\ufffd"]   # UTF-8 read as Latin-1, replacement char
+MARKUP_MIN_HITS = 3           # markup: at least this many HTML/wiki markup pieces ...
+MARKUP_MAX_PER_WORD = 0.05    # ... and more than this many per word
+MAX_SYMBOL_SHARE = 0.4        # mostly_symbols: share of non-space chars that are not letters/digits
+                              #     (runs like "........" count as one character)
+MIN_WORDS_PER_URL = 5         # url_heavy: fewer real words than this per link (a tweet quoting
+                              #     one link is kept; "cheap loan <url> <url>" is not)
+REPEAT_MIN_LINES = 6          # repeated_lines: only checked for texts with this many lines ...
+MAX_DUP_LINE_CHAR_SHARE = 0.5 # ... dropped if more than this share of characters is in lines that
+                              #     repeat an earlier line (repeated short table cells like "0" barely count)
