@@ -1,6 +1,6 @@
 """Language label from simple, explainable rules (source labels are not trusted).
 
-    1. Count letters only. No letters at all          -> "other"
+    1. Count letters only (Devanagari vowel signs count as letters). No letters -> "other"
     2. Mostly Devanagari letters:
          short text, or enough common Hindi words     -> "hi"   (English words mixed in are fine)
          otherwise (Marathi, Sanskrit, Nepali, ...)   -> "other"
@@ -16,6 +16,10 @@ from pipeline import config
 
 LETTER_RE = re.compile(r"[^\W\d_]")                  # any letter, any script
 DEVANAGARI_LETTER_RE = re.compile(r"[\u0904-\u0939\u093d\u0950\u0958-\u0961\u0972-\u097f]")
+# Devanagari vowel signs (matras like ा ि ी े) and nasal marks are not "letters" for Python,
+# but they are vowels, just like a/e/i/o/u in Latin. Without counting them, Latin text gets
+# about twice the weight in mixed documents.
+DEVANAGARI_SIGN_RE = re.compile(r"[\u0900-\u0903\u093a-\u093c\u093e-\u094c\u094e\u094f\u0955-\u0957\u0962\u0963]")
 LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
 DEVANAGARI_WORD_RE = re.compile(r"[\u0900-\u0963\u0966-\u097f\u200c\u200d]+")  # danda excluded
 LATIN_WORD_RE = re.compile(r"[a-z]+")
@@ -33,10 +37,11 @@ def share_of_known_words(words, known):
 
 
 def detect_language(text):
-    letters = len(LETTER_RE.findall(text))
+    signs = len(DEVANAGARI_SIGN_RE.findall(text))
+    letters = len(LETTER_RE.findall(text)) + signs
     if letters == 0:
         return "other"
-    devanagari = len(DEVANAGARI_LETTER_RE.findall(text))
+    devanagari = len(DEVANAGARI_LETTER_RE.findall(text)) + signs
     latin = len(LATIN_LETTER_RE.findall(text))
 
     if devanagari / letters >= config.DEVANAGARI_MIN_SHARE:

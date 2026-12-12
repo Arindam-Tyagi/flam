@@ -28,3 +28,11 @@ def test_marathi_paragraph_is_other():
 def test_no_letters_or_other_script_is_other():
     assert detect_language("2001 2011 2021 ... 45.6%") == "other"
     assert detect_language("یہ ایک اردو جملہ ہے") == "other"
+
+
+def test_vowel_signs_count_so_mixed_text_is_judged_fairly():
+    # More Devanagari than Latin when vowel signs (matras) are counted; without them,
+    # the Latin part would win because every Latin vowel is a letter.
+    text = ("जो सुबह देखता हूँ शाम को लिखता हूँ रात में इत्मीनान करता हूँ "
+            "maaf kijiyega aage se dhyan dunga")
+    assert detect_language(text) == "hi"
