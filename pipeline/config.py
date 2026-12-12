@@ -26,3 +26,46 @@ JSON_CHUNK_CHARS = 1 << 20
 # Protects memory when a JSON array has an unclosed element, or a txt
 # paragraph never ends.
 MAX_RECORD_CHARS = 10_000_000
+
+# ---------------------------------------------------------------- language id
+# Only letters are counted (digits, punctuation, emoji are ignored).
+# If at least this share of letters is Devanagari, the text is Devanagari-script.
+DEVANAGARI_MIN_SHARE = 0.5
+# Marathi, Nepali and Sanskrit are also written in Devanagari. A Devanagari text is
+# labelled "hi" only if at least this share of its words are common Hindi words.
+# On our data, real Hindi (old Braj/Awadhi verse, list-like articles) starts around 0.05;
+# a Marathi paragraph scores about 0.06. Below 0.05 it is mostly records, Gujarati-ish verse, Nepali.
+HI_MIN_HINDI_WORD_SHARE = 0.08
+# Texts shorter than this many words skip the word check (a 4-word proverb like
+# "अधजल गगरी छलकत जाय" has no function words but is Hindi).
+HI_WORD_CHECK_MIN_WORDS = 20
+HINDI_WORDS = [
+    "है", "हैं", "था", "थी", "थे", "हो", "होता", "होती", "होते", "गया", "गई", "किया",
+    "के", "का", "की", "को", "में", "से", "ने", "पर", "तक", "लिए", "साथ",
+    "और", "भी", "ही", "तो", "कि", "जो", "यह", "वह", "ये", "वे", "इस", "उस", "इसके", "उसके",
+    "नहीं", "मैं", "हम", "आप", "तुम", "अपने", "एक", "कुछ", "बहुत", "क्या", "कर", "रहा", "रही",
+]
+
+# If at least this share of letters is Latin (a-z), the text is Latin-script:
+# "hi-Latn" if enough words are common romanised Hindi words, otherwise "en".
+LATIN_MIN_SHARE = 0.5
+HI_LATN_MIN_HITS = 1
+HI_LATN_MIN_WORD_SHARE = 0.10
+# English look-alikes ("to", "me", "is", "us", "main", "the", "tab", "jab") are left out on purpose.
+ROMAN_HINDI_WORDS = [
+    "hai", "hain", "h", "nahi", "nahin", "nhi", "kya", "kyu", "kyun", "kyon", "mein", "mai", "aur",
+    "ka", "ki", "ke", "ko", "se", "pe", "ho", "tha", "thi", "bhi", "yeh", "ye", "woh", "wo",
+    "kaise", "kaisa", "kuch", "sab", "bahut", "bahot", "bohot", "acha", "accha", "achha",
+    "haan", "ji", "kar", "karo", "karna", "karte", "raha", "rahe", "rahi", "gaya", "gayi",
+    "hum", "tum", "aap", "apna", "apne", "mera", "meri", "mere", "tera", "teri", "tere",
+    "koi", "kab", "kahan", "kaha", "agar", "lekin", "sirf", "abhi", "phir", "fir",
+    "bhai", "yaar", "matlab", "wala", "wali", "wale", "hota", "hoti", "hote", "diya", "liya",
+    "kiya", "toh", "hoga", "hogi", "saath", "sath", "pata", "kaun", "kitna", "zyada", "jo", "ab",
+    "par", "na", "ja", "jaa", "jaiye", "baat", "kaafi", "zaroor", "lag", "lagta", "lagti", "kitne",
+    "kitni", "yahi", "wahi", "kyunki", "chahiye", "dekho", "dekh", "bolo", "bol", "chalo", "hua", "hui",
+    "unka", "unki", "uska", "uski", "iska", "iski", "inko", "unko", "mujhe", "tujhe", "tumhe",
+    "hamara", "hamari", "tumhara", "aaj", "kal", "sahi", "galat", "bas", "dil", "pyaar", "nai",
+]
+
+# Languages kept for training. Everything else is dropped at the language stage.
+KEEP_LANGS = ["hi", "hi-Latn"]

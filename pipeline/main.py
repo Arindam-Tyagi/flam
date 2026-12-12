@@ -1,35 +1,43 @@
 """Run the pipeline: python -m pipeline.main <raw_dir> <out_dir>
 
-For now (step 3) it runs the reader and normalization and prints counts.
-Later stages and the output files are added step by step.
+Stages so far: read -> normalize -> language. Prints counts.
 """
 
 import sys
 import time
 from collections import Counter
 
-from pipeline import normalize, reader
+from pipeline import config, langid, normalize, reader
+
+
+def clean_record(record):
+    """Run one record through the per-document stages.
+    Returns (doc, None) if it survives, or (None, (stage, reason, lang)) if dropped."""
+    if record["skip"]:
+        return None, ("read", record["skip"], "unknown")
+    text = normalize.normalize_text(record["text"])
+    lang = langid.detect_language(text)
+    if lang not in config.KEEP_LANGS:
+        return None, ("lang", "lang_" + lang, lang)
+    return {"id": record["id"], "source": record["source"], "lang": lang, "text": text}, None
 
 
 def main(raw_dir, out_dir):
     start = time.time()
-    read_ok = Counter()       # source -> records read fine
-    skipped = Counter()       # (source, reason) -> records skipped
-    changed = Counter()       # source -> docs whose text changed when normalized
+    kept = Counter()      # (source, lang) -> docs that survived
+    dropped = Counter()   # (source, stage, reason) -> docs dropped
     for record in reader.read_records(raw_dir):
-        if record["skip"]:
-            skipped[(record["source"], record["skip"])] += 1
-            continue
-        read_ok[record["source"]] += 1
-        if normalize.normalize_text(record["text"]) != record["text"]:
-            changed[record["source"]] += 1
+        doc, drop = clean_record(record)
+        if doc:
+            kept[(doc["source"], doc["lang"])] += 1
+        else:
+            dropped[(record["source"], drop[0], drop[1])] += 1
 
     print(f"finished in {time.time() - start:.1f}s")
-    for source in sorted(set(read_ok) | {s for s, _ in skipped}):
-        print(f"  {source}: {read_ok[source]} ok, {changed[source]} changed by normalize")
-        for (src, reason), n in sorted(skipped.items()):
-            if src == source:
-                print(f"    skipped {reason}: {n}")
+    for key, n in sorted(kept.items()):
+        print("  kept", key, n)
+    for key, n in sorted(dropped.items()):
+        print("  dropped", key, n)
 
 
 if __name__ == "__main__":
