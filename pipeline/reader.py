@@ -77,7 +77,7 @@ def file_kind(rel_path):
 
 def read_jsonl(f):
     for line_no, raw in enumerate(f, start=1):
-        line = raw.decode("utf-8", "surrogateescape").lstrip("﻿")
+        line = raw.decode("utf-8", "surrogateescape").lstrip("\ufeff")
         if not line.strip():
             continue
         try:
@@ -88,7 +88,7 @@ def read_jsonl(f):
 
 def read_json(f):
     """A .json file is either one JSON array of objects, or JSON lines."""
-    first = f.read(64).decode("utf-8", "surrogateescape").lstrip("﻿ \t\r\n")
+    first = f.read(64).decode("utf-8", "surrogateescape").lstrip("\ufeff \t\r\n")
     f.seek(0)
     if first.startswith("["):
         yield from read_json_array(f)
