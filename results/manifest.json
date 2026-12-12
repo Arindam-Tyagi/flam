@@ -1,0 +1,425 @@
+{
+  "clean_docs": {
+    "hi": 231769,
+    "hi-Latn": 11368
+  },
+  "config": {
+    "BORDERLINE_MIN_SCORE": 0.3,
+    "CLEAN_PART_MAX_DOCS": 100000,
+    "CROSS_SCRIPT_MIN_CONTAINMENT": 0.5,
+    "CROSS_SCRIPT_MIN_SHARED": 5,
+    "CROSS_SCRIPT_SHINGLE_WORDS": 3,
+    "DEVANAGARI_MIN_SHARE": 0.5,
+    "EVAL_MAX_SHARE": 0.1,
+    "EVAL_SIZE": {
+      "hi": 170,
+      "hi-Latn": 30
+    },
+    "HINDI_WORDS": [
+      "है",
+      "हैं",
+      "था",
+      "थी",
+      "थे",
+      "हो",
+      "होता",
+      "होती",
+      "होते",
+      "गया",
+      "गई",
+      "किया",
+      "के",
+      "का",
+      "की",
+      "को",
+      "में",
+      "से",
+      "ने",
+      "पर",
+      "तक",
+      "लिए",
+      "साथ",
+      "और",
+      "भी",
+      "ही",
+      "तो",
+      "कि",
+      "जो",
+      "यह",
+      "वह",
+      "ये",
+      "वे",
+      "इस",
+      "उस",
+      "इसके",
+      "उसके",
+      "नहीं",
+      "मैं",
+      "हम",
+      "आप",
+      "तुम",
+      "अपने",
+      "एक",
+      "कुछ",
+      "बहुत",
+      "क्या",
+      "कर",
+      "रहा",
+      "रही"
+    ],
+    "HI_LATN_MIN_HITS": 1,
+    "HI_LATN_MIN_WORD_SHARE": 0.1,
+    "HI_MIN_HINDI_WORD_SHARE": 0.08,
+    "HI_WORD_CHECK_MIN_WORDS": 20,
+    "ID_FIELDS": [
+      "id",
+      "doc_id",
+      "docid",
+      "_id",
+      "uid",
+      "uuid"
+    ],
+    "JSON_CHUNK_CHARS": 1048576,
+    "KEEP_LANGS": [
+      "hi",
+      "hi-Latn"
+    ],
+    "LATIN_MIN_SHARE": 0.5,
+    "MARKUP_MAX_PER_WORD": 0.05,
+    "MARKUP_MIN_HITS": 3,
+    "MAX_DUP_LINE_CHAR_SHARE": 0.5,
+    "MAX_RECORD_CHARS": 10000000,
+    "MAX_SYMBOL_SHARE": 0.4,
+    "MINHASH_SEED": 1,
+    "MIN_WORDS": 3,
+    "MIN_WORDS_PER_URL": 5,
+    "MOJIBAKE_MARKERS": [
+      "à¤",
+      "à¥",
+      "Ã",
+      "Â",
+      "â€",
+      "�"
+    ],
+    "MOJIBAKE_MIN_HITS": 2,
+    "MOJIBAKE_MIN_PER_WORD": 0.3,
+    "NEAR_DUP_THRESHOLD": 0.8,
+    "NUM_PERM": 128,
+    "PARQUET_BATCH_SIZE": 1000,
+    "REPEAT_MIN_LINES": 6,
+    "ROMAN_HINDI_WORDS": [
+      "hai",
+      "hain",
+      "h",
+      "nahi",
+      "nahin",
+      "nhi",
+      "kya",
+      "kyu",
+      "kyun",
+      "kyon",
+      "mein",
+      "mai",
+      "aur",
+      "ka",
+      "ki",
+      "ke",
+      "ko",
+      "se",
+      "pe",
+      "ho",
+      "tha",
+      "thi",
+      "bhi",
+      "yeh",
+      "ye",
+      "woh",
+      "wo",
+      "kaise",
+      "kaisa",
+      "kuch",
+      "sab",
+      "bahut",
+      "bahot",
+      "bohot",
+      "acha",
+      "accha",
+      "achha",
+      "haan",
+      "ji",
+      "kar",
+      "karo",
+      "karna",
+      "karte",
+      "raha",
+      "rahe",
+      "rahi",
+      "gaya",
+      "gayi",
+      "hum",
+      "tum",
+      "aap",
+      "apna",
+      "apne",
+      "mera",
+      "meri",
+      "mere",
+      "tera",
+      "teri",
+      "tere",
+      "koi",
+      "kab",
+      "kahan",
+      "kaha",
+      "agar",
+      "lekin",
+      "sirf",
+      "abhi",
+      "phir",
+      "fir",
+      "bhai",
+      "yaar",
+      "matlab",
+      "wala",
+      "wali",
+      "wale",
+      "hota",
+      "hoti",
+      "hote",
+      "diya",
+      "liya",
+      "kiya",
+      "toh",
+      "hoga",
+      "hogi",
+      "saath",
+      "sath",
+      "pata",
+      "kaun",
+      "kitna",
+      "zyada",
+      "jo",
+      "ab",
+      "par",
+      "na",
+      "ja",
+      "jaa",
+      "jaiye",
+      "baat",
+      "kaafi",
+      "zaroor",
+      "lag",
+      "lagta",
+      "lagti",
+      "kitne",
+      "kitni",
+      "yahi",
+      "wahi",
+      "kyunki",
+      "chahiye",
+      "dekho",
+      "dekh",
+      "bolo",
+      "bol",
+      "chalo",
+      "hua",
+      "hui",
+      "unka",
+      "unki",
+      "uska",
+      "uski",
+      "iska",
+      "iski",
+      "inko",
+      "unko",
+      "mujhe",
+      "tujhe",
+      "tumhe",
+      "hamara",
+      "hamari",
+      "tumhara",
+      "aaj",
+      "kal",
+      "sahi",
+      "galat",
+      "bas",
+      "dil",
+      "pyaar",
+      "nai"
+    ],
+    "SHINGLE_WORDS": 5,
+    "TEXT_FIELDS": [
+      "text",
+      "content",
+      "sentence",
+      "body",
+      "document",
+      "article",
+      "raw_content",
+      "passage"
+    ],
+    "TXT_DOC_MODE": "line"
+  },
+  "contamination": {
+    "borderline_candidates": 68,
+    "eval_items_affected": 0,
+    "matches_by_method": {},
+    "train_docs_removed": 0
+  },
+  "dropped": {
+    "dedup": {
+      "exact_dup": {
+        "hi": 4313,
+        "hi-Latn": 12
+      },
+      "near_dup": {
+        "hi": 4130,
+        "hi-Latn": 18
+      }
+    },
+    "eval_holdout": {
+      "held_out_for_eval": {
+        "hi": 170,
+        "hi-Latn": 30
+      }
+    },
+    "filter": {
+      "garbled_encoding": {
+        "hi-Latn": 21
+      },
+      "markup": {
+        "hi": 24
+      },
+      "repeated_lines": {
+        "hi": 8
+      },
+      "too_short": {
+        "hi": 83,
+        "hi-Latn": 2
+      },
+      "url_heavy": {
+        "hi-Latn": 16
+      }
+    },
+    "lang": {
+      "lang_en": {
+        "en": 3597
+      },
+      "lang_other": {
+        "other": 651
+      }
+    },
+    "read": {
+      "empty_text": {
+        "all": 1
+      }
+    }
+  },
+  "eval_items": {
+    "hi": 170,
+    "hi-Latn": 30
+  },
+  "funnel": {
+    "contamination": {
+      "hi": {
+        "in": 231769,
+        "out": 231769
+      },
+      "hi-Latn": {
+        "in": 11368,
+        "out": 11368
+      }
+    },
+    "dedup": {
+      "hi": {
+        "in": 240382,
+        "out": 231939
+      },
+      "hi-Latn": {
+        "in": 11428,
+        "out": 11398
+      }
+    },
+    "eval_holdout": {
+      "hi": {
+        "in": 231939,
+        "out": 231769
+      },
+      "hi-Latn": {
+        "in": 11398,
+        "out": 11368
+      }
+    },
+    "filter": {
+      "hi": {
+        "in": 240497,
+        "out": 240382
+      },
+      "hi-Latn": {
+        "in": 11467,
+        "out": 11428
+      }
+    },
+    "lang": {
+      "en": {
+        "in": 3597,
+        "out": 0
+      },
+      "hi": {
+        "in": 240497,
+        "out": 240497
+      },
+      "hi-Latn": {
+        "in": 11467,
+        "out": 11467
+      },
+      "other": {
+        "in": 651,
+        "out": 0
+      }
+    },
+    "read": {
+      "all": {
+        "in": 256213,
+        "out": 256212
+      }
+    }
+  },
+  "inputs": [
+    {
+      "bytes": 2125039,
+      "file": "phinc/English-Hindi code-mixed parallel corpus.csv",
+      "sha256": "325ba383cd6d73e0c3128885e2a79133e612ec03d18c8b55506d0b4b12ec68ed"
+    },
+    {
+      "bytes": 344059658,
+      "file": "sangraha_hi/data-31.parquet",
+      "sha256": "7fe326bf20e43b0d087be8740e6d46e2456e9c31fd21d7b63588eea7c40609e8"
+    },
+    {
+      "bytes": 102950659,
+      "file": "wikipedia_hi/train-00001-of-00002.parquet",
+      "sha256": "6ea66949ce2be6be06059370816f778d97f31b263f8b235d805a445dc0584d20"
+    }
+  ],
+  "pii_redactions": {
+    "AADHAAR": 4,
+    "EMAIL": 119,
+    "PAN": 2,
+    "PHONE": 987
+  },
+  "skipped_at_read": {
+    "empty_text": {
+      "all": 1
+    }
+  },
+  "stage_order": [
+    "read",
+    "lang",
+    "filter",
+    "dedup",
+    "pii",
+    "eval_holdout",
+    "contamination"
+  ]
+}

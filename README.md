@@ -6,4 +6,5 @@
 4. Tests: `python -m pytest -q`
 5. Settings and thresholds: all in `pipeline/config.py`. Review tools: `tools/inspect_drops.py`, `tools/inspect_dups.py`
 6. Sample for reviewers: `python tools/make_sample.py out sample`; check two runs match: `python tools/hash_outputs.py out`
-7. Sources and licenses: `SOURCES.md`. Choices, numbers and trade-offs: `DECISIONS.md`
+7. In this repo from our run: `eval.jsonl` (200 held-out docs), `sample/clean_sample.jsonl` (1,000 random clean docs), `results/` (manifest, full ledger, contamination files)
+8. Sources and licenses: `SOURCES.md`. Choices, numbers and trade-offs: `DECISIONS.md`
