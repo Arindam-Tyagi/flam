@@ -86,3 +86,10 @@ MIN_WORDS_PER_URL = 5         # url_heavy: fewer real words than this per link (
 REPEAT_MIN_LINES = 6          # repeated_lines: only checked for texts with this many lines ...
 MAX_DUP_LINE_CHAR_SHARE = 0.5 # ... dropped if more than this share of characters is in lines that
                               #     repeat an earlier line (repeated short table cells like "0" barely count)
+
+# ---------------------------------------------------------------- deduplication
+# Exact: sha1 of the comparison key. Near: MinHash + LSH on word 5-gram shingles.
+SHINGLE_WORDS = 5
+NUM_PERM = 128                # number of MinHash permutations (fixed)
+MINHASH_SEED = 1              # fixed seed, so the same text always gets the same MinHash
+NEAR_DUP_THRESHOLD = 0.8      # estimated Jaccard similarity at or above this = near-duplicate

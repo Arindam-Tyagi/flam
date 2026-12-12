@@ -1,13 +1,13 @@
 """Run the pipeline: python -m pipeline.main <raw_dir> <out_dir>
 
-Stages so far: read -> normalize -> language -> quality filters. Prints counts.
+Stages so far: read -> normalize -> language -> quality filters -> dedup. Prints counts.
 """
 
 import sys
 import time
 from collections import Counter
 
-from pipeline import config, filters, langid, normalize, reader
+from pipeline import config, dedup, filters, langid, normalize, reader
 
 
 def clean_record(record):
@@ -32,8 +32,13 @@ def main(raw_dir, out_dir):
     start = time.time()
     kept = Counter()      # (source, lang) -> docs that survived
     dropped = Counter()   # (stage, reason, lang) -> docs dropped
+    dedup_state = dedup.new_state()
     for record in reader.read_records(raw_dir):
         doc = clean_record(record)
+        if not doc["drop"]:
+            reason, dup_of = dedup.check_duplicate(dedup_state, doc["id"], normalize.comparison_key(doc["text"]))
+            if reason:
+                doc["drop"], doc["dup_of"] = ("dedup", reason), dup_of
         if doc["drop"]:
             dropped[doc["drop"] + (doc["lang"],)] += 1
         else:
