@@ -1,0 +1,7 @@
+# raw data and full pipeline outputs are not committed (too big)
+raw/
+out/
+*.part
+__pycache__/
+.pytest_cache/
+.code-review-graph/

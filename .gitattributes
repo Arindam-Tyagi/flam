@@ -1,0 +1,4 @@
+# Keep LF line endings so the shell scripts run on Linux/macOS too
+* text=auto eol=lf
+*.parquet binary
+*.gz binary
