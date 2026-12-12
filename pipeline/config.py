@@ -93,3 +93,21 @@ SHINGLE_WORDS = 5
 NUM_PERM = 128                # number of MinHash permutations (fixed)
 MINHASH_SEED = 1              # fixed seed, so the same text always gets the same MinHash
 NEAR_DUP_THRESHOLD = 0.8      # estimated Jaccard similarity at or above this = near-duplicate
+
+# ---------------------------------------------------------------- eval set + contamination
+# Held-out eval items per language: the kept docs with the lowest sha1(doc id).
+EVAL_SIZE = {"hi": 170, "hi-Latn": 30}
+# ... but never more than this share of a language's docs (so a tiny input keeps training data).
+EVAL_MAX_SHARE = 0.1
+# Cross-script check: a Devanagari eval item is transliterated to Latin and reduced to a
+# "consonant skeleton" (no vowels, no nasal marks, repeated letters collapsed), then compared
+# with hi-Latn training docs on word 3-grams of that skeleton.
+CROSS_SCRIPT_SHINGLE_WORDS = 3
+CROSS_SCRIPT_MIN_SHARED = 5        # at least this many shared 3-grams (3 let "ek se ek hai iss desh
+                                   # mein!" match a car-news article on "k s k h": too loose) ...
+CROSS_SCRIPT_MIN_CONTAINMENT = 0.5 # ... covering at least this share of the training doc's 3-grams
+# Candidates scoring at least this (but below the cut-off) are listed for manual review.
+BORDERLINE_MIN_SCORE = 0.3
+
+# ---------------------------------------------------------------- outputs
+CLEAN_PART_MAX_DOCS = 100_000      # clean/part-00000.jsonl.gz, part-00001, ...

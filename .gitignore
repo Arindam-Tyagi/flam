@@ -5,3 +5,5 @@ out/
 __pycache__/
 .pytest_cache/
 .code-review-graph/
+out_*/
+sample_tmp/
