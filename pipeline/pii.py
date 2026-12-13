@@ -38,26 +38,24 @@ def replace_aadhaar(match):
     return match.group()
 
 
+# (name, pattern, replacement), run in this order. Aadhaar runs before phone so a
+# 12-digit number is not cut in half. The replacement can be a function that decides per match.
+PII_TYPES = [
+    ("EMAIL", EMAIL_RE, "<EMAIL>"),
+    ("AADHAAR", AADHAAR_RE, replace_aadhaar),
+    ("PAN", PAN_RE, "<PAN>"),
+    ("PHONE", PHONE_RE, "<PHONE>"),
+]
+
+
 def redact(text):
-    """Return (new_text, counts). Aadhaar runs before phone so it is not cut in half."""
+    """Return (new_text, counts)."""
     counts = {}
-
-    text, n = EMAIL_RE.subn("<EMAIL>", text)
-    if n:
-        counts["EMAIL"] = n
-
-    before = text.count("<AADHAAR>")
-    text = AADHAAR_RE.sub(replace_aadhaar, text)
-    n = text.count("<AADHAAR>") - before
-    if n:
-        counts["AADHAAR"] = n
-
-    text, n = PAN_RE.subn("<PAN>", text)
-    if n:
-        counts["PAN"] = n
-
-    text, n = PHONE_RE.subn("<PHONE>", text)
-    if n:
-        counts["PHONE"] = n
-
+    for name, pattern, replacement in PII_TYPES:
+        tag = "<" + name + ">"
+        before = text.count(tag)
+        text = pattern.sub(replacement, text)
+        n = text.count(tag) - before
+        if n:
+            counts[name] = n
     return text, counts

@@ -49,6 +49,11 @@ def write_ledger(ledger, doc_id, status, stage=None, reason=None, dup_of=None):
     ledger.write(to_json(row) + "\n")
 
 
+def record_drop(ledger, stats, doc_id, stage, reason, lang, dup_of=None):
+    stats["dropped"][(stage, reason, lang)] += 1
+    write_ledger(ledger, doc_id, "dropped", stage, reason, dup_of)
+
+
 def clean_record(record):
     """Run the per-document stages. doc["drop"] is None or (stage, reason)."""
     doc = {"id": record["id"], "source": record["source"], "lang": "unknown",
@@ -100,8 +105,7 @@ def pass_one(raw_dir, tmp_dir, ledger, stats):
             lang = doc["lang"]
             if stage == "read":
                 lang = "all"
-            stats["dropped"][(stage, reason, lang)] += 1
-            write_ledger(ledger, doc["id"], "dropped", stage, reason, dup_of)
+            record_drop(ledger, stats, doc["id"], stage, reason, lang, dup_of)
             continue
 
         text, counts = pii.redact(doc["text"])
@@ -126,12 +130,7 @@ def pass_two(tmp_dir, ledger, dedup_state, picker, stats):
         if train_id not in leaks:
             leaks[train_id] = (eval_id, method)
 
-    clean_dir = os.path.join(tmp_dir, "clean")
-    os.makedirs(clean_dir)
-    clean_file = None
-    part = 0
-    docs_in_part = 0
-
+    writer = new_clean_writer(os.path.join(tmp_dir, "clean"))
     survivors_path = os.path.join(tmp_dir, "survivors.jsonl.gz")
     with gzip.open(survivors_path, "rt", encoding="utf-8") as survivors:
         for line in survivors:
@@ -140,40 +139,64 @@ def pass_two(tmp_dir, ledger, dedup_state, picker, stats):
 
             stats["entered"][("eval_holdout", lang)] += 1
             if doc["id"] in eval_ids:
-                stats["dropped"][("eval_holdout", "held_out_for_eval", lang)] += 1
-                write_ledger(ledger, doc["id"], "dropped", "eval_holdout", "held_out_for_eval")
+                record_drop(ledger, stats, doc["id"], "eval_holdout", "held_out_for_eval", lang)
                 continue
 
             stats["entered"][("contamination", lang)] += 1
-            found, maybe = evalset.check_train_doc(index, doc)
-            matches.extend(found)
-            borderline.extend(maybe)
-            for eval_id, train_id, method, score in found:
-                if doc["id"] not in leaks:
-                    leaks[doc["id"]] = (eval_id, method)
-            if doc["id"] in leaks:
-                eval_id, method = leaks[doc["id"]]
-                reason = "leak_" + method
-                stats["dropped"][("contamination", reason, lang)] += 1
-                write_ledger(ledger, doc["id"], "dropped", "contamination", reason, eval_id)
+            leak = find_leak(index, doc, leaks, matches, borderline)
+            if leak:
+                eval_id, method = leak
+                record_drop(ledger, stats, doc["id"], "contamination", "leak_" + method, lang, eval_id)
                 continue
 
-            if clean_file is None or docs_in_part == config.CLEAN_PART_MAX_DOCS:
-                if clean_file:
-                    clean_file.close()
-                name = "part-" + str(part).zfill(5) + ".jsonl.gz"
-                clean_file = open_gzip_writer(os.path.join(clean_dir, name))
-                part += 1
-                docs_in_part = 0
-            clean_file.write(to_json(doc) + "\n")
-            docs_in_part += 1
+            write_clean_doc(writer, doc)
             stats["kept"][lang] += 1
             write_ledger(ledger, doc["id"], "kept")
 
-    if clean_file:
-        clean_file.close()
+    close_clean_writer(writer)
     os.remove(survivors_path)
 
+    write_eval_outputs(tmp_dir, eval_docs, matches, borderline)
+    stats["eval"] = Counter()
+    for doc in eval_docs:
+        stats["eval"][doc["lang"]] += 1
+    stats["contamination"] = contamination_summary(matches, leaks, borderline)
+
+
+def find_leak(index, doc, leaks, matches, borderline):
+    """Return (eval_id, method) if this training doc leaks an eval item, else None."""
+    found, maybe = evalset.check_train_doc(index, doc)
+    matches.extend(found)
+    borderline.extend(maybe)
+    for eval_id, train_id, method, score in found:
+        if doc["id"] not in leaks:
+            leaks[doc["id"]] = (eval_id, method)
+    return leaks.get(doc["id"])
+
+
+def new_clean_writer(clean_dir):
+    # writes clean/part-00000.jsonl.gz, part-00001, ... with CLEAN_PART_MAX_DOCS docs each
+    os.makedirs(clean_dir)
+    return {"dir": clean_dir, "file": None, "part": 0, "docs_in_part": 0}
+
+
+def write_clean_doc(writer, doc):
+    if writer["file"] is None or writer["docs_in_part"] == config.CLEAN_PART_MAX_DOCS:
+        close_clean_writer(writer)
+        name = "part-" + str(writer["part"]).zfill(5) + ".jsonl.gz"
+        writer["file"] = open_gzip_writer(os.path.join(writer["dir"], name))
+        writer["part"] += 1
+        writer["docs_in_part"] = 0
+    writer["file"].write(to_json(doc) + "\n")
+    writer["docs_in_part"] += 1
+
+
+def close_clean_writer(writer):
+    if writer["file"]:
+        writer["file"].close()
+
+
+def write_eval_outputs(tmp_dir, eval_docs, matches, borderline):
     candidate_rows = []
     for eval_id, train_id, method, score in sorted(borderline):
         candidate_rows.append({"eval_id": eval_id, "train_id": train_id,
@@ -182,15 +205,14 @@ def pass_two(tmp_dir, ledger, dedup_state, picker, stats):
     write_jsonl(os.path.join(tmp_dir, "contamination.jsonl"), contamination_rows(matches))
     write_jsonl(os.path.join(tmp_dir, "contamination_candidates.jsonl"), candidate_rows)
 
-    stats["eval"] = Counter()
-    for doc in eval_docs:
-        stats["eval"][doc["lang"]] += 1
+
+def contamination_summary(matches, leaks, borderline):
     affected = set()
     by_method = Counter()
     for eval_id, train_id, method, score in matches:
         affected.add(eval_id)
         by_method[method] += 1
-    stats["contamination"] = {
+    return {
         "eval_items_affected": len(affected),
         "train_docs_removed": len(leaks),
         "matches_by_method": dict(by_method),
