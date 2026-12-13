@@ -1,22 +1,8 @@
-"""Streaming reader: yields one record at a time from every file under raw_dir.
+"""Streaming reader: yields {"id", "source", "text", "skip"} for every record under raw_dir.
 
-Every yielded record is a dict:
-    {"id": str, "source": str, "text": str or None, "skip": None or reason}
-
-A bad record never stops the run. It comes out with skip=<reason> so main.py
-can count it and write a ledger row (status=dropped, stage=read).
-
-Skip reasons:
-    unknown_file_type  file extension we cannot read (one row for the whole file)
-    file_read_error    the file broke partway (corrupt parquet, truncated .gz, ...)
-    bad_json           a line / array element that is not valid JSON
-    bad_csv_row        a CSV row the csv module refuses
-    not_an_object      valid JSON, but not a {...} object
-    no_text_field      none of config.TEXT_FIELDS is present
-    non_string_text    the text field is a number, list, ...
-    empty_text         the text field is empty or only whitespace
-    invalid_utf8       the text contains bytes that are not valid UTF-8
-Blank lines are not documents, so they are ignored without a ledger row.
+A bad record never stops the run: it comes out with skip=<reason> (unknown_file_type,
+file_read_error, bad_json, bad_csv_row, not_an_object, no_text_field, non_string_text,
+empty_text, invalid_utf8) and main.py writes it to the ledger. Blank lines are not documents.
 """
 
 import csv
@@ -33,8 +19,6 @@ from pipeline import config
 # Rows in a CSV file can be very long (whole articles).
 csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
 
-
-# ------------------------------------------------------------ file listing
 
 def list_files(raw_dir):
     """All files under raw_dir as relative '/'-separated paths, sorted.
@@ -57,20 +41,15 @@ def source_of(rel_path):
 
 
 def file_kind(rel_path):
-    """Return (kind, is_gzipped). kind is None for file types we cannot read."""
-    name = rel_path.lower()
-    gz = name.endswith(".gz")
-    if gz:
-        name = name[:-3]
-    for ext, kind in [(".jsonl", "jsonl"), (".ndjson", "jsonl"), (".json", "json"),
-                      (".txt", "txt"), (".csv", "csv"), (".tsv", "tsv"), (".parquet", "parquet")]:
-        if name.endswith(ext):
-            return kind, gz
-    return None, gz
+    """The file's extension without .gz (e.g. "jsonl"), or None if we cannot read it."""
+    name = rel_path.lower().removesuffix(".gz")
+    for ext in ["jsonl", "ndjson", "json", "txt", "csv", "tsv", "parquet"]:
+        if name.endswith("." + ext):
+            return ext
+    return None
 
 
-# --------------------------------------------- one generator per file type
-# Each yields (position, obj, reason): position is the 1-based line / row
+# Each reader yields (position, obj, reason): position is the 1-based line / row
 # number, obj is a dict (or None), reason is a skip reason (or None).
 # Bytes are decoded with "surrogateescape": invalid UTF-8 never raises here,
 # it turns into special characters that make_record() detects later.
@@ -129,30 +108,11 @@ def read_json_array(f):
 
 
 def read_txt(f):
-    if config.TXT_DOC_MODE == "paragraph":
-        yield from read_txt_paragraphs(f)
-        return
+    """Every non-blank line of a .txt file is one document."""
     for line_no, raw in enumerate(f, start=1):
         line = raw.decode("utf-8", "surrogateescape").rstrip("\r\n")
         if line.strip():
             yield line_no, {"text": line}, None
-
-
-def read_txt_paragraphs(f):
-    """Documents separated by blank lines; position = first line of the paragraph."""
-    lines, start, size = [], 0, 0
-    for line_no, raw in enumerate(f, start=1):
-        line = raw.decode("utf-8", "surrogateescape").rstrip("\r\n")
-        if line.strip():
-            if not lines:
-                start = line_no
-            lines.append(line)
-            size += len(line)
-        if lines and (not line.strip() or size > config.MAX_RECORD_CHARS):
-            yield start, {"text": "\n".join(lines)}, None
-            lines, size = [], 0
-    if lines:
-        yield start, {"text": "\n".join(lines)}, None
 
 
 def read_csv(f, delimiter):
@@ -180,26 +140,21 @@ def read_parquet(path):
             yield row_no, row, None
 
 
-def read_raw(path, kind, gz):
+def read_raw(path, kind):
     """Pick the right generator for a file."""
     if kind == "parquet":
         yield from read_parquet(path)
         return
-    opener = gzip.open if gz else open
+    opener = gzip.open if path.lower().endswith(".gz") else open
     with opener(path, "rb") as f:
-        if kind == "jsonl":
+        if kind in ("jsonl", "ndjson"):
             yield from read_jsonl(f)
         elif kind == "json":
             yield from read_json(f)
         elif kind == "txt":
             yield from read_txt(f)
-        elif kind == "csv":
-            yield from read_csv(f, ",")
-        elif kind == "tsv":
-            yield from read_csv(f, "\t")
-
-
-# ------------------------------------------------------ record -> document
+        else:
+            yield from read_csv(f, "\t" if kind == "tsv" else ",")
 
 def find_field(obj, candidates):
     """Return the actual key in obj that matches the first candidate (case-insensitive)."""
@@ -261,13 +216,13 @@ def read_records(raw_dir):
     seen_ids = set()
     for rel_path in list_files(raw_dir):
         source = source_of(rel_path)
-        kind, gz = file_kind(rel_path)
+        kind = file_kind(rel_path)
         if kind is None:
             yield {"id": rel_path, "source": source, "text": None, "skip": "unknown_file_type"}
             continue
         position = 0
         try:
-            for position, obj, reason in read_raw(os.path.join(raw_dir, rel_path), kind, gz):
+            for position, obj, reason in read_raw(os.path.join(raw_dir, rel_path), kind):
                 yield make_record(rel_path, source, position, obj, reason, seen_ids)
         except Exception:  # corrupt or truncated file: keep what we read, note it, go on
             yield {"id": f"{rel_path}:{position + 1}", "source": source, "text": None,

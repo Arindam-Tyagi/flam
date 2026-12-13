@@ -8,9 +8,9 @@ either gives the same bytes or fails loudly.
 Usage: python download.py [raw_dir]      (default raw_dir: raw)
 """
 
-import datetime
 import hashlib
 import os
+import shutil
 import sys
 import time
 import urllib.request
@@ -55,15 +55,8 @@ RETRIES = 3
 
 
 def sha256_of_file(path):
-    """Hash a file in chunks so large files never sit in memory."""
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        while True:
-            chunk = f.read(CHUNK_SIZE)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest()
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def download_file(url, dest):
@@ -74,11 +67,7 @@ def download_file(url, dest):
     for attempt in range(1, RETRIES + 1):
         try:
             with urllib.request.urlopen(request, timeout=60) as response, open(part, "wb") as out:
-                while True:
-                    chunk = response.read(CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    out.write(chunk)
+                shutil.copyfileobj(response, out, CHUNK_SIZE)
             os.replace(part, dest)
             return
         except OSError as e:  # urllib errors are OSError subclasses
@@ -89,40 +78,25 @@ def download_file(url, dest):
 
 
 def fetch_source(src, raw_dir):
-    """Download one source file if needed and check its hash. Returns its sha256."""
+    """Download one source file unless it is already there, then check its hash."""
     folder = os.path.join(raw_dir, src["source"])
     os.makedirs(folder, exist_ok=True)
     dest = os.path.join(folder, src["filename"])
-
-    if os.path.exists(dest) and src["sha256"] and sha256_of_file(dest) == src["sha256"]:
+    if os.path.exists(dest) and sha256_of_file(dest) == src["sha256"]:
         print(f"[skip] {dest} already present with the expected hash")
-        return src["sha256"]
-
+        return
     print(f"[get ] {src['url']}")
     download_file(src["url"], dest)
     actual = sha256_of_file(dest)
-    if src["sha256"] and actual != src["sha256"]:
+    if actual != src["sha256"]:
         sys.exit(f"HASH MISMATCH for {dest}\n  expected {src['sha256']}\n  got      {actual}")
-    if not src["sha256"]:
-        print(f"  WARNING: no expected hash pinned; got {actual}. Pin it in download.py.")
-    return actual
+    print(f"[ok  ] {dest} ({os.path.getsize(dest)} bytes, sha256 matches)")
 
 
 def main():
     raw_dir = sys.argv[1] if len(sys.argv) > 1 else "raw"
-    today = datetime.date.today().isoformat()
-    rows = []
     for src in SOURCES:
-        digest = fetch_source(src, raw_dir)
-        size = os.path.getsize(os.path.join(raw_dir, src["source"], src["filename"]))
-        rows.append((src, digest, size))
-
-    # A markdown table to paste into SOURCES.md (doc counts are added from the pipeline run).
-    print("\n| source | name | URL | license | download date | file | bytes | sha256 |")
-    print("|---|---|---|---|---|---|---|---|")
-    for src, digest, size in rows:
-        print(f"| {src['source']} | {src['name']} | {src['url']} | {src['license']} | "
-              f"{today} | {src['filename']} | {size} | {digest} |")
+        fetch_source(src, raw_dir)
 
 
 if __name__ == "__main__":

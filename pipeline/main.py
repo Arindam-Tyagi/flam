@@ -1,15 +1,10 @@
 """Run the pipeline: python -m pipeline.main <raw_dir> <out_dir>
 
-Pass 1 streams every raw record through
-    read -> normalize -> language -> quality filters -> dedup -> PII
-writing a ledger row for every dropped doc and the surviving docs to a temporary file.
-While streaming it also picks the eval set (lowest sha1 of doc id per language).
+Pass 1: read -> normalize -> language -> filters -> dedup -> PII, one record at a time.
+         Dropped docs go to the ledger, survivors to a temporary file; the eval set is picked.
+Pass 2: eval items are held out, training docs that leak one are dropped, the rest go to clean/.
 
-Pass 2 streams the surviving docs again: eval items are held out, training docs that
-leak an eval item are dropped (stage=contamination), the rest go to clean/.
-
-Restart safety: everything is written to <out_dir>/.tmp_run (deleted at start) and only
-moved into place at the very end, so a killed run leaves no half output behind.
+Restart safety: all output goes to <out_dir>/.tmp_run and is moved into place at the end.
 Determinism: sorted input files, fixed seeds, no timestamps, sorted JSON keys.
 """
 
@@ -31,8 +26,6 @@ OUTPUT_NAMES = ["clean", "ledger.jsonl.gz", "eval.jsonl", "contamination.jsonl",
                 "contamination_candidates.jsonl", "manifest.json"]
 
 
-# ------------------------------------------------------------------ small helpers
-
 def open_gzip_writer(path):
     """gzip text writer with mtime=0, so the same content always gives the same bytes."""
     return io.TextIOWrapper(gzip.GzipFile(path, "wb", compresslevel=6, mtime=0), encoding="utf-8", newline="\n")
@@ -49,18 +42,13 @@ def write_jsonl(path, rows):
 
 
 def sha256_of_file(path):
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def write_ledger(ledger, doc_id, status, stage=None, reason=None, dup_of=None):
     ledger.write(to_json({"id": doc_id, "status": status, "stage": stage, "reason": reason, "dup_of": dup_of}) + "\n")
 
-
-# ------------------------------------------------------------------ per-document stages
 
 def clean_record(record):
     """Run one record through the per-document stages (dedup needs shared state, so it is separate).
@@ -209,7 +197,6 @@ def build_manifest(raw_dir, stats):
         "stage_order": PASS_ONE_STAGES + ["pii", "eval_holdout", "contamination"],
         "funnel": funnel,
         "dropped": dropped,
-        "skipped_at_read": dropped.get("read", {}),
         "pii_redactions": dict(stats["pii"]),
         "eval_items": dict(stats["eval"]),
         "contamination": stats["contamination"],

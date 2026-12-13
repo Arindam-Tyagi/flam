@@ -13,4 +13,5 @@ for root, dirs, files in os.walk(out_dir):
     for name in sorted(files):
         path = os.path.join(root, name)
         with open(path, "rb") as f:
-            print(hashlib.sha256(f.read()).hexdigest(), os.path.relpath(path, out_dir).replace(os.sep, "/"))
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        print(digest, os.path.relpath(path, out_dir).replace(os.sep, "/"))

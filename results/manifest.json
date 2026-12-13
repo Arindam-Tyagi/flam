@@ -257,8 +257,7 @@
       "article",
       "raw_content",
       "passage"
-    ],
-    "TXT_DOC_MODE": "line"
+    ]
   },
   "contamination": {
     "borderline_candidates": 68,
@@ -407,11 +406,6 @@
     "EMAIL": 119,
     "PAN": 2,
     "PHONE": 987
-  },
-  "skipped_at_read": {
-    "empty_text": {
-      "all": 1
-    }
   },
   "stage_order": [
     "read",
