@@ -1,11 +1,8 @@
 """Run the pipeline: python -m pipeline.main <raw_dir> <out_dir>
 
-Pass 1: read -> normalize -> language -> filters -> dedup -> PII, one record at a time.
-         Dropped docs go to the ledger, survivors to a temporary file; the eval set is picked.
-Pass 2: eval items are held out, training docs that leak one are dropped, the rest go to clean/.
-
-Restart safety: all output goes to <out_dir>/.tmp_run and is moved into place at the end.
-Determinism: sorted input files, fixed seeds, no timestamps, sorted JSON keys.
+Pass 1: read, normalize, language, filters, dedup, PII. Survivors go to a temp file.
+Pass 2: hold out the eval set, drop training docs that leak it, write clean/.
+Everything is written to <out_dir>/.tmp_run and moved into place at the end.
 """
 
 import gzip
@@ -21,14 +18,15 @@ from collections import Counter
 from pipeline import config, dedup, evalset, filters, langid, normalize, pii, reader
 
 PASS_ONE_STAGES = ["read", "lang", "filter", "dedup"]
-# manifest.json is moved last: if it exists, the run finished.
+# manifest.json goes last: if it exists, the run finished
 OUTPUT_NAMES = ["clean", "ledger.jsonl.gz", "eval.jsonl", "contamination.jsonl",
                 "contamination_candidates.jsonl", "manifest.json"]
 
 
 def open_gzip_writer(path):
-    """gzip text writer with mtime=0, so the same content always gives the same bytes."""
-    return io.TextIOWrapper(gzip.GzipFile(path, "wb", compresslevel=6, mtime=0), encoding="utf-8", newline="\n")
+    # mtime=0 so the same content always gives the same bytes
+    raw = gzip.GzipFile(path, "wb", compresslevel=6, mtime=0)
+    return io.TextIOWrapper(raw, encoding="utf-8", newline="\n")
 
 
 def to_json(row):
@@ -47,13 +45,14 @@ def sha256_of_file(path):
 
 
 def write_ledger(ledger, doc_id, status, stage=None, reason=None, dup_of=None):
-    ledger.write(to_json({"id": doc_id, "status": status, "stage": stage, "reason": reason, "dup_of": dup_of}) + "\n")
+    row = {"id": doc_id, "status": status, "stage": stage, "reason": reason, "dup_of": dup_of}
+    ledger.write(to_json(row) + "\n")
 
 
 def clean_record(record):
-    """Run one record through the per-document stages (dedup needs shared state, so it is separate).
-    Returns a doc dict; doc["drop"] is None if it survived, else (stage, reason)."""
-    doc = {"id": record["id"], "source": record["source"], "lang": "unknown", "text": None, "drop": None}
+    """Run the per-document stages. doc["drop"] is None or (stage, reason)."""
+    doc = {"id": record["id"], "source": record["source"], "lang": "unknown",
+           "text": None, "drop": None}
     if record["skip"]:
         doc["drop"] = ("read", record["skip"])
         return doc
@@ -68,132 +67,184 @@ def clean_record(record):
     return doc
 
 
-# ------------------------------------------------------------------ pass 1
-
 def pass_one(raw_dir, tmp_dir, ledger, stats):
-    """Stream all raw records: drop, dedup, redact. Returns (dedup_state, eval picker)."""
     dedup_state = dedup.new_state()
     picker = evalset.new_picker()
     survivors = open_gzip_writer(os.path.join(tmp_dir, "survivors.jsonl.gz"))
-    for n, record in enumerate(reader.read_records(raw_dir), start=1):
-        if n % 50_000 == 0:
-            print(f"  pass 1: {n} records", flush=True)
+    count = 0
+    for record in reader.read_records(raw_dir):
+        count += 1
+        if count % 50000 == 0:
+            print("  pass 1:", count, "records", flush=True)
+
         doc = clean_record(record)
         dup_of = None
-        if not doc["drop"]:
-            reason, dup_of = dedup.check_duplicate(dedup_state, doc["id"], normalize.comparison_key(doc["text"]))
+        if doc["drop"] is None:
+            key = normalize.comparison_key(doc["text"])
+            reason, dup_of = dedup.check_duplicate(dedup_state, doc["id"], key)
             if reason:
                 doc["drop"] = ("dedup", reason)
 
-        # funnel counts: the doc entered every stage up to the one that dropped it.
-        # The language is only known after the read stage, so "read" is counted as "all".
-        last = PASS_ONE_STAGES.index(doc["drop"][0]) if doc["drop"] else len(PASS_ONE_STAGES) - 1
-        for stage in PASS_ONE_STAGES[:last + 1]:
-            stats["entered"][(stage, "all" if stage == "read" else doc["lang"])] += 1
+        # funnel: count the doc in every stage it reached
+        # (language is unknown at the read stage, so that one is counted as "all")
+        for stage in PASS_ONE_STAGES:
+            lang = doc["lang"]
+            if stage == "read":
+                lang = "all"
+            stats["entered"][(stage, lang)] += 1
+            if doc["drop"] and doc["drop"][0] == stage:
+                break
 
         if doc["drop"]:
             stage, reason = doc["drop"]
-            stats["dropped"][(stage, reason, "all" if stage == "read" else doc["lang"])] += 1
+            lang = doc["lang"]
+            if stage == "read":
+                lang = "all"
+            stats["dropped"][(stage, reason, lang)] += 1
             write_ledger(ledger, doc["id"], "dropped", stage, reason, dup_of)
             continue
-        doc["text"], counts = pii.redact(doc["text"])
+
+        text, counts = pii.redact(doc["text"])
         stats["pii"].update(counts)
-        row = {"id": doc["id"], "source": doc["source"], "lang": doc["lang"], "text": doc["text"]}
+        row = {"id": doc["id"], "source": doc["source"], "lang": doc["lang"], "text": text}
         survivors.write(to_json(row) + "\n")
         stats["survived_pass_one"][doc["lang"]] += 1
         evalset.offer(picker, row)
+
     survivors.close()
     return dedup_state, picker
 
 
-# ------------------------------------------------------------------ pass 2
-
 def pass_two(tmp_dir, ledger, dedup_state, picker, stats):
-    """Hold out the eval set, remove training docs that leak it, write clean/ parts."""
     eval_docs = evalset.picked_docs(picker, stats["survived_pass_one"])
     eval_ids = {doc["id"] for doc in eval_docs}
     index = evalset.build_eval_index(eval_docs)
     matches, borderline = evalset.near_dup_matches(eval_docs, dedup_state)
-    leaks = {}   # train id -> (eval id, method); the first match found wins
-    for eval_id, train_id, method, _score in matches:
-        leaks.setdefault(train_id, (eval_id, method))
+
+    leaks = {}   # train id -> (eval id, method), first match wins
+    for eval_id, train_id, method, score in matches:
+        if train_id not in leaks:
+            leaks[train_id] = (eval_id, method)
 
     clean_dir = os.path.join(tmp_dir, "clean")
     os.makedirs(clean_dir)
-    clean, part, in_part = None, 0, 0
+    clean_file = None
+    part = 0
+    docs_in_part = 0
+
     survivors_path = os.path.join(tmp_dir, "survivors.jsonl.gz")
     with gzip.open(survivors_path, "rt", encoding="utf-8") as survivors:
         for line in survivors:
             doc = json.loads(line)
-            stats["entered"][("eval_holdout", doc["lang"])] += 1
+            lang = doc["lang"]
+
+            stats["entered"][("eval_holdout", lang)] += 1
             if doc["id"] in eval_ids:
-                stats["dropped"][("eval_holdout", "held_out_for_eval", doc["lang"])] += 1
+                stats["dropped"][("eval_holdout", "held_out_for_eval", lang)] += 1
                 write_ledger(ledger, doc["id"], "dropped", "eval_holdout", "held_out_for_eval")
                 continue
 
-            stats["entered"][("contamination", doc["lang"])] += 1
+            stats["entered"][("contamination", lang)] += 1
             found, maybe = evalset.check_train_doc(index, doc)
             matches.extend(found)
             borderline.extend(maybe)
-            for eval_id, _train_id, method, _score in found:
-                leaks.setdefault(doc["id"], (eval_id, method))
+            for eval_id, train_id, method, score in found:
+                if doc["id"] not in leaks:
+                    leaks[doc["id"]] = (eval_id, method)
             if doc["id"] in leaks:
                 eval_id, method = leaks[doc["id"]]
-                stats["dropped"][("contamination", "leak_" + method, doc["lang"])] += 1
-                write_ledger(ledger, doc["id"], "dropped", "contamination", "leak_" + method, eval_id)
+                reason = "leak_" + method
+                stats["dropped"][("contamination", reason, lang)] += 1
+                write_ledger(ledger, doc["id"], "dropped", "contamination", reason, eval_id)
                 continue
 
-            if clean is None or in_part == config.CLEAN_PART_MAX_DOCS:   # start a new part file
-                if clean:
-                    clean.close()
-                clean = open_gzip_writer(os.path.join(clean_dir, f"part-{part:05d}.jsonl.gz"))
-                part, in_part = part + 1, 0
-            clean.write(to_json(doc) + "\n")
-            in_part += 1
-            stats["kept"][doc["lang"]] += 1
+            if clean_file is None or docs_in_part == config.CLEAN_PART_MAX_DOCS:
+                if clean_file:
+                    clean_file.close()
+                name = "part-" + str(part).zfill(5) + ".jsonl.gz"
+                clean_file = open_gzip_writer(os.path.join(clean_dir, name))
+                part += 1
+                docs_in_part = 0
+            clean_file.write(to_json(doc) + "\n")
+            docs_in_part += 1
+            stats["kept"][lang] += 1
             write_ledger(ledger, doc["id"], "kept")
-    if clean:
-        clean.close()
+
+    if clean_file:
+        clean_file.close()
     os.remove(survivors_path)
 
+    candidate_rows = []
+    for eval_id, train_id, method, score in sorted(borderline):
+        candidate_rows.append({"eval_id": eval_id, "train_id": train_id,
+                               "method": method, "score": score})
     write_jsonl(os.path.join(tmp_dir, "eval.jsonl"), eval_docs)
     write_jsonl(os.path.join(tmp_dir, "contamination.jsonl"), contamination_rows(matches))
-    write_jsonl(os.path.join(tmp_dir, "contamination_candidates.jsonl"),
-                [{"eval_id": e, "train_id": t, "method": m, "score": s} for e, t, m, s in sorted(borderline)])
-    stats["eval"] = Counter(doc["lang"] for doc in eval_docs)
+    write_jsonl(os.path.join(tmp_dir, "contamination_candidates.jsonl"), candidate_rows)
+
+    stats["eval"] = Counter()
+    for doc in eval_docs:
+        stats["eval"][doc["lang"]] += 1
+    affected = set()
+    by_method = Counter()
+    for eval_id, train_id, method, score in matches:
+        affected.add(eval_id)
+        by_method[method] += 1
     stats["contamination"] = {
-        "eval_items_affected": len({m[0] for m in matches}),
+        "eval_items_affected": len(affected),
         "train_docs_removed": len(leaks),
-        "matches_by_method": dict(Counter(m[2] for m in matches)),
+        "matches_by_method": dict(by_method),
         "borderline_candidates": len(borderline),
     }
 
 
 def contamination_rows(matches):
-    """One row per affected eval item: eval_id, train_ids, method (several methods joined by '+')."""
+    # one row per eval item that leaked
     by_eval = {}
-    for eval_id, train_id, method, _score in matches:
-        entry = by_eval.setdefault(eval_id, {"train_ids": set(), "methods": set()})
-        entry["train_ids"].add(train_id)
-        entry["methods"].add(method)
-    return [{"eval_id": eval_id, "train_ids": sorted(e["train_ids"]), "method": "+".join(sorted(e["methods"]))}
-            for eval_id, e in sorted(by_eval.items())]
+    for eval_id, train_id, method, score in matches:
+        if eval_id not in by_eval:
+            by_eval[eval_id] = {"train_ids": set(), "methods": set()}
+        by_eval[eval_id]["train_ids"].add(train_id)
+        by_eval[eval_id]["methods"].add(method)
+    rows = []
+    for eval_id in sorted(by_eval):
+        entry = by_eval[eval_id]
+        rows.append({"eval_id": eval_id,
+                     "train_ids": sorted(entry["train_ids"]),
+                     "method": "+".join(sorted(entry["methods"]))})
+    return rows
 
-
-# ------------------------------------------------------------------ manifest + finish
 
 def build_manifest(raw_dir, stats):
     funnel = {}
     for (stage, lang), n_in in stats["entered"].items():
-        n_dropped = sum(n for (s, _reason, l), n in stats["dropped"].items() if s == stage and l == lang)
-        funnel.setdefault(stage, {})[lang] = {"in": n_in, "out": n_in - n_dropped}
+        n_dropped = 0
+        for (drop_stage, reason, drop_lang), n in stats["dropped"].items():
+            if drop_stage == stage and drop_lang == lang:
+                n_dropped += n
+        if stage not in funnel:
+            funnel[stage] = {}
+        funnel[stage][lang] = {"in": n_in, "out": n_in - n_dropped}
+
     dropped = {}
     for (stage, reason, lang), n in stats["dropped"].items():
-        dropped.setdefault(stage, {}).setdefault(reason, {})[lang] = n
+        if stage not in dropped:
+            dropped[stage] = {}
+        if reason not in dropped[stage]:
+            dropped[stage][reason] = {}
+        dropped[stage][reason][lang] = n
+
+    inputs = []
+    for rel_path in reader.list_files(raw_dir):
+        full_path = os.path.join(raw_dir, rel_path)
+        inputs.append({"file": rel_path, "sha256": sha256_of_file(full_path),
+                       "bytes": os.path.getsize(full_path)})
+
+    settings = {name: value for name, value in vars(config).items() if name.isupper()}
+
     return {
-        "inputs": [{"file": rel, "sha256": sha256_of_file(os.path.join(raw_dir, rel)),
-                    "bytes": os.path.getsize(os.path.join(raw_dir, rel))} for rel in reader.list_files(raw_dir)],
-        "config": {name: value for name, value in vars(config).items() if name.isupper()},
+        "inputs": inputs,
+        "config": settings,
         "stage_order": PASS_ONE_STAGES + ["pii", "eval_holdout", "contamination"],
         "funnel": funnel,
         "dropped": dropped,
@@ -205,7 +256,7 @@ def build_manifest(raw_dir, stats):
 
 
 def promote(tmp_dir, out_dir):
-    """Move the finished outputs from .tmp_run into out_dir, replacing old ones."""
+    # move finished outputs from .tmp_run into out_dir, replacing old ones
     for name in OUTPUT_NAMES:
         target = os.path.join(out_dir, name)
         if os.path.isdir(target):
@@ -220,14 +271,14 @@ def main(raw_dir, out_dir):
     start = time.time()
     tmp_dir = os.path.join(out_dir, ".tmp_run")
     if os.path.exists(tmp_dir):
-        shutil.rmtree(tmp_dir)            # leftovers of a killed run
+        shutil.rmtree(tmp_dir)   # leftovers of a killed run
     os.makedirs(tmp_dir)
-    stats = {"entered": Counter(), "dropped": Counter(), "pii": Counter(), "kept": Counter(),
-             "survived_pass_one": Counter()}
+    stats = {"entered": Counter(), "dropped": Counter(), "pii": Counter(),
+             "kept": Counter(), "survived_pass_one": Counter()}
 
     ledger = open_gzip_writer(os.path.join(tmp_dir, "ledger.jsonl.gz"))
     dedup_state, picker = pass_one(raw_dir, tmp_dir, ledger, stats)
-    print(f"  pass 1 done in {time.time() - start:.0f}s", flush=True)
+    print("  pass 1 done in", round(time.time() - start), "s", flush=True)
     pass_two(tmp_dir, ledger, dedup_state, picker, stats)
     ledger.close()
 
@@ -236,7 +287,7 @@ def main(raw_dir, out_dir):
         f.write(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
     promote(tmp_dir, out_dir)
 
-    print(f"finished in {time.time() - start:.0f}s")
+    print("finished in", round(time.time() - start), "s")
     print("  clean docs:", dict(stats["kept"]), " eval:", dict(stats["eval"]))
     print("  contamination:", stats["contamination"])
     print("  PII redactions:", dict(stats["pii"]))

@@ -31,8 +31,7 @@ def test_no_letters_or_other_script_is_other():
 
 
 def test_vowel_signs_count_so_mixed_text_is_judged_fairly():
-    # More Devanagari than Latin when vowel signs (matras) are counted; without them,
-    # the Latin part would win because every Latin vowel is a letter.
+    # matras must count as letters, or the Latin part wins
     text = ("जो सुबह देखता हूँ शाम को लिखता हूँ रात में इत्मीनान करता हूँ "
             "maaf kijiyega aage se dhyan dunga")
     assert detect_language(text) == "hi"

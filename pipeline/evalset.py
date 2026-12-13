@@ -1,18 +1,11 @@
-"""Eval set selection and contamination check.
+"""Pick the eval set and find training docs that leak it.
 
-Eval set: per language, the kept docs with the LOWEST sha1(doc id). This is deterministic
-and does not depend on file order. We keep only the current best few in a small heap,
-so memory stays tiny while streaming.
-
-Contamination: every training doc is checked against every eval item with 4 methods:
-  exact         same text
-  normalized    same comparison key (case, punctuation, digits, ZWJ/ZWNJ ignored)
-  near_dup      MinHash similarity >= NEAR_DUP_THRESHOLD (reuses the dedup LSH index)
-  cross_script  a Devanagari eval item written in Latin script in a hi-Latn training doc
+Eval set: per language, the docs with the lowest sha1(id).
+Leak checks: exact text, comparison key, MinHash near-dup, and cross-script
+(Devanagari eval text vs. the same words typed in Latin script).
 """
 
 import hashlib
-import heapq
 import re
 
 from indic_transliteration import sanscript
@@ -20,82 +13,92 @@ from indic_transliteration import sanscript
 from pipeline import config, dedup, normalize
 
 
-# ------------------------------------------------------------------ eval picking
+def sha1_digest(text):
+    return hashlib.sha1(text.encode("utf-8")).digest()
+
+
+# ---------- picking the eval set
 
 def new_picker():
     return {lang: [] for lang in config.EVAL_SIZE}
 
 
 def offer(picker, doc):
-    """Keep doc if its sha1(id) is among the lowest EVAL_SIZE[lang] seen so far."""
-    heap = picker.get(doc["lang"])
-    if heap is None:
+    # keep only the EVAL_SIZE docs with the lowest rank seen so far
+    lang = doc["lang"]
+    if lang not in picker:
         return
     rank = int(hashlib.sha1(doc["id"].encode("utf-8")).hexdigest(), 16)
-    item = (-rank, doc["id"], doc)   # heapq is a min-heap, so -rank keeps the lowest ranks
-    if len(heap) < config.EVAL_SIZE[doc["lang"]]:
-        heapq.heappush(heap, item)
-    elif item[0] > heap[0][0]:
-        heapq.heapreplace(heap, item)
+    chosen = picker[lang]
+    chosen.append((rank, doc["id"], doc))
+    if len(chosen) > config.EVAL_SIZE[lang]:
+        chosen.remove(max(chosen))
 
 
 def picked_docs(picker, docs_per_lang):
-    """The chosen eval docs, sorted by id. At most EVAL_MAX_SHARE of each language's
-    docs (docs_per_lang) are held out; the ones with the lowest sha1(id) are kept."""
-    chosen = []
-    for lang, heap in picker.items():
-        limit = min(len(heap), int(config.EVAL_MAX_SHARE * docs_per_lang.get(lang, 0)))
-        lowest_first = sorted(heap, reverse=True)     # items are (-rank, ...): biggest = lowest rank
-        chosen += [item[2] for item in lowest_first[:limit]]
-    return sorted(chosen, key=lambda d: d["id"])
+    # never hold out more than EVAL_MAX_SHARE of a language
+    result = []
+    for lang, chosen in picker.items():
+        limit = int(config.EVAL_MAX_SHARE * docs_per_lang.get(lang, 0))
+        for rank, doc_id, doc in sorted(chosen)[:limit]:
+            result.append(doc)
+    result.sort(key=lambda doc: doc["id"])
+    return result
 
 
-# ------------------------------------------------------------------ cross-script helpers
+# ---------- cross-script: turn both scripts into a rough consonant skeleton
 
-NASAL_RE = re.compile(r"M|\.N|\.n")     # ITRANS anusvara / chandrabindu: Hinglish mostly drops them
+NASAL_RE = re.compile(r"M|\.N|\.n")
 NOT_LETTER_RE = re.compile(r"[^a-z ]+")
 VOWEL_RE = re.compile(r"[aeiou]")
 REPEAT_RE = re.compile(r"(.)\1+")
 
 
-def latin_skeleton_words(latin_text):
-    """Loose form of Latin-script Hindi: lowercase, w->v, z->j, vowels removed,
-    repeated letters collapsed. 'nahi karna hai' and 'nahIM karanA hai' both -> 'nh krn h'."""
-    text = NOT_LETTER_RE.sub(" ", latin_text.lower()).replace("w", "v").replace("z", "j")
-    words = [REPEAT_RE.sub(r"\1", VOWEL_RE.sub("", w)) for w in text.split()]
-    return [w for w in words if w]
+def latin_skeleton_words(text):
+    # "nahi karna hai" -> ["nh", "krn", "h"]
+    text = NOT_LETTER_RE.sub(" ", text.lower())
+    text = text.replace("w", "v").replace("z", "j")
+    words = []
+    for word in text.split():
+        word = VOWEL_RE.sub("", word)
+        word = REPEAT_RE.sub(r"\1", word)
+        if word:
+            words.append(word)
+    return words
 
 
 def devanagari_to_skeleton_words(text):
-    itrans = sanscript.transliterate(text, sanscript.DEVANAGARI, sanscript.ITRANS)
-    return latin_skeleton_words(NASAL_RE.sub("", itrans))
+    latin = sanscript.transliterate(text, sanscript.DEVANAGARI, sanscript.ITRANS)
+    latin = NASAL_RE.sub("", latin)
+    return latin_skeleton_words(latin)
 
 
 def word_ngrams(words, n):
     return {" ".join(words[i:i + n]) for i in range(len(words) - n + 1)}
 
 
-# ------------------------------------------------------------------ contamination
+# ---------- contamination
 
 def build_eval_index(eval_docs):
-    """Lookup tables for the exact, normalized and cross-script checks."""
     index = {"exact": {}, "normalized": {}, "cross_script": {}}
     for doc in eval_docs:
-        index["exact"][hashlib.sha1(doc["text"].encode("utf-8")).digest()] = doc["id"]
+        index["exact"][sha1_digest(doc["text"])] = doc["id"]
         key = normalize.comparison_key(doc["text"])
-        index["normalized"][hashlib.sha1(key.encode("utf-8")).digest()] = doc["id"]
+        index["normalized"][sha1_digest(key)] = doc["id"]
         if doc["lang"] == "hi":
-            grams = word_ngrams(devanagari_to_skeleton_words(doc["text"]), config.CROSS_SCRIPT_SHINGLE_WORDS)
-            for gram in grams:
-                index["cross_script"].setdefault(gram, set()).add(doc["id"])
+            words = devanagari_to_skeleton_words(doc["text"])
+            for gram in word_ngrams(words, config.CROSS_SCRIPT_SHINGLE_WORDS):
+                if gram not in index["cross_script"]:
+                    index["cross_script"][gram] = set()
+                index["cross_script"][gram].add(doc["id"])
     return index
 
 
 def near_dup_matches(eval_docs, dedup_state):
-    """Use the dedup LSH index (all kept docs) to find training docs similar to each eval item.
-    Returns (matches, borderline): lists of (eval_id, train_id, method, score)."""
+    """Find training docs similar to eval docs using the dedup LSH index."""
     eval_ids = {doc["id"] for doc in eval_docs}
-    matches, borderline = [], []
+    matches = []
+    borderline = []
     for doc in eval_docs:
         m = dedup.make_minhash(normalize.comparison_key(doc["text"]))
         for candidate in sorted(dedup_state["lsh"].query(m)):
@@ -111,28 +114,32 @@ def near_dup_matches(eval_docs, dedup_state):
 
 
 def check_train_doc(index, doc):
-    """Check one training doc with the exact, normalized and cross-script methods.
-    Returns (matches, borderline): lists of (eval_id, train_id, method, score)."""
-    matches, borderline = [], []
-    eval_id = index["exact"].get(hashlib.sha1(doc["text"].encode("utf-8")).digest())
+    """Return (matches, borderline) for one training doc. Rows are (eval_id, train_id, method, score)."""
+    matches = []
+    borderline = []
+
+    eval_id = index["exact"].get(sha1_digest(doc["text"]))
     if eval_id:
         matches.append((eval_id, doc["id"], "exact", 1.0))
+
     key = normalize.comparison_key(doc["text"])
-    eval_id = index["normalized"].get(hashlib.sha1(key.encode("utf-8")).digest())
+    eval_id = index["normalized"].get(sha1_digest(key))
     if eval_id:
         matches.append((eval_id, doc["id"], "normalized", 1.0))
 
-    if doc["lang"] == "hi-Latn" and index["cross_script"]:
-        grams = word_ngrams(latin_skeleton_words(doc["text"]), config.CROSS_SCRIPT_SHINGLE_WORDS)
-        shared = {}   # eval id -> number of shared 3-grams
-        for gram in grams:
-            for eval_id in index["cross_script"].get(gram, ()):
-                shared[eval_id] = shared.get(eval_id, 0) + 1
-        for eval_id, count in sorted(shared.items()):
-            containment = count / len(grams)
-            row = (eval_id, doc["id"], "cross_script", round(containment, 3))
-            if count >= config.CROSS_SCRIPT_MIN_SHARED and containment >= config.CROSS_SCRIPT_MIN_CONTAINMENT:
-                matches.append(row)
-            elif count >= 2 and containment >= config.BORDERLINE_MIN_SCORE:
-                borderline.append(row)
+    if doc["lang"] != "hi-Latn" or not index["cross_script"]:
+        return matches, borderline
+
+    grams = word_ngrams(latin_skeleton_words(doc["text"]), config.CROSS_SCRIPT_SHINGLE_WORDS)
+    shared = {}
+    for gram in grams:
+        for eval_id in index["cross_script"].get(gram, []):
+            shared[eval_id] = shared.get(eval_id, 0) + 1
+    for eval_id, count in sorted(shared.items()):
+        containment = count / len(grams)
+        row = (eval_id, doc["id"], "cross_script", round(containment, 3))
+        if count >= config.CROSS_SCRIPT_MIN_SHARED and containment >= config.CROSS_SCRIPT_MIN_CONTAINMENT:
+            matches.append(row)
+        elif count >= 2 and containment >= config.BORDERLINE_MIN_SCORE:
+            borderline.append(row)
     return matches, borderline
