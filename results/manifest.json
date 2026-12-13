@@ -407,6 +407,20 @@
     "PAN": 2,
     "PHONE": 987
   },
+  "sources": {
+    "phinc": {
+      "docs_in": 13738,
+      "docs_kept": 11325
+    },
+    "sangraha_hi": {
+      "docs_in": 160929,
+      "docs_kept": 157288
+    },
+    "wikipedia_hi": {
+      "docs_in": 81546,
+      "docs_kept": 74524
+    }
+  },
   "stage_order": [
     "read",
     "lang",

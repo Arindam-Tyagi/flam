@@ -81,6 +81,7 @@ def pass_one(raw_dir, tmp_dir, ledger, stats):
         count += 1
         if count % 50000 == 0:
             print("  pass 1:", count, "records", flush=True)
+        stats["source_in"][record["source"]] += 1
 
         doc = clean_record(record)
         dup_of = None
@@ -151,6 +152,7 @@ def pass_two(tmp_dir, ledger, dedup_state, picker, stats):
 
             write_clean_doc(writer, doc)
             stats["kept"][lang] += 1
+            stats["source_kept"][doc["source"]] += 1
             write_ledger(ledger, doc["id"], "kept")
 
     close_clean_writer(writer)
@@ -264,7 +266,12 @@ def build_manifest(raw_dir, stats):
 
     settings = {name: value for name, value in vars(config).items() if name.isupper()}
 
+    sources = {}
+    for source, n_in in stats["source_in"].items():
+        sources[source] = {"docs_in": n_in, "docs_kept": stats["source_kept"][source]}
+
     return {
+        "sources": sources,
         "inputs": inputs,
         "config": settings,
         "stage_order": PASS_ONE_STAGES + ["pii", "eval_holdout", "contamination"],
@@ -290,13 +297,16 @@ def promote(tmp_dir, out_dir):
 
 
 def main(raw_dir, out_dir):
+    if not os.path.isdir(raw_dir):
+        sys.exit("raw_dir must be a folder (put the input file(s) inside one): " + raw_dir)
     start = time.time()
     tmp_dir = os.path.join(out_dir, ".tmp_run")
     if os.path.exists(tmp_dir):
         shutil.rmtree(tmp_dir)   # leftovers of a killed run
     os.makedirs(tmp_dir)
     stats = {"entered": Counter(), "dropped": Counter(), "pii": Counter(),
-             "kept": Counter(), "survived_pass_one": Counter()}
+             "kept": Counter(), "survived_pass_one": Counter(),
+             "source_in": Counter(), "source_kept": Counter()}
 
     ledger = open_gzip_writer(os.path.join(tmp_dir, "ledger.jsonl.gz"))
     dedup_state, picker = pass_one(raw_dir, tmp_dir, ledger, stats)
